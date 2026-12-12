@@ -22,7 +22,7 @@ Vector Search.
 | **1** | Working memory (short-term scratchpad) | within-session continuity | survive a restart; bounded context |
 | **2** | Episodic memory (+ summarization) | continuity **across** sessions; long chats stay bounded | answer facts it was never told in chat |
 | **3** | Semantic memory (knowledge base / RAG) | grounded answers from a fact store via vector search | run a multi-step task / pick its own tools |
-| **4** | Procedural memory (toolbox + workflows) | discover tools by meaning, execute a plan, record the run | — (full stack) |
+| **4** | Procedural memory (toolbox + workflows) | discover tools by meaning, execute a plan, record the run | reuse past runs: the workflow log (`workflows.json`) is written but never read; no episodic or semantic memory of its own |
 
 Each stage prints a green `>>> FIXED` line (what it solved) and a red
 `>>> STILL BROKEN` line (the motivation for the next stage).

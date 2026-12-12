@@ -55,27 +55,131 @@ The two parts use separate environments because Arize Phoenix 23 pins `anthropic
 | `EMBED_MODEL` (memory) | `all-MiniLM-L6-v2` | any sentence-transformers model |
 | `WANDB_API_KEY` (Weave demo) | none | free W&B account |
 
-## How it works
+## Architecture
 
 ```mermaid
-flowchart LR
-    subgraph memory["memory/: one layer per stage"]
-        S0[0 stateless] --> S1[1 working<br/>scratchpad replayed each turn]
-        S1 --> S2[2 episodic<br/>episodes.json + summaries]
-        S2 --> S3[3 semantic<br/>embedded facts, top-k cosine]
-        S3 --> S4[4 procedural<br/>tool index + workflow log]
+flowchart TD
+    DEV([Developer at the terminal]):::human
+
+    subgraph memory["memory/: five independent agents, one memory type each"]
+        RUN["run_all.sh<br/>stages 0 to 4 in order"]:::code
+        S0["stage0_stateless"]:::code
+        S1["stage1_working"]:::code
+        S2["stage2_episodic"]:::code
+        S3["stage3_semantic"]:::code
+        S4["stage4_procedural"]:::code
+        H[("history list<br/>RAM, this run only")]:::store
+        EP[("episodes.json<br/>summary + recent turns")]:::store
+        KB[("KNOWLEDGE: 7 facts<br/>embedded at start")]:::store
+        TB[("Toolbox index<br/>3 embedded tools")]:::store
+        WF[("workflows.json<br/>written, never read")]:::store
     end
-    LLM[shared/llm.py<br/>chat, embed, cosine] -.-> memory
+
+    LLM["shared/llm.py<br/>chat, embed, cosine"]:::code
+    CLAUDE["Claude<br/>Anthropic API or Bedrock"]:::agent
+    EMB["Embedder<br/>MiniLM local or Titan"]:::agent
 
     subgraph obs["observability/"]
-        A[shared/agent.py<br/>plan, act, answer] --> P[Phoenix demo<br/>OpenInference instrumentor]
-        A --> W[Weave demo<br/>weave.op + Evaluation]
+        AG["shared/agent.py<br/>_plan, _act, _answer"]:::code
+        PX["phoenix_demo<br/>AnthropicInstrumentor"]:::code
+        WV["weave_demo<br/>weave.op + Evaluation"]:::code
+        PXS[("Phoenix server<br/>local, port 6006")]:::store
+        WB[("W&B Weave<br/>hosted project")]:::store
     end
+
+    DEV --> RUN --> S0 & S1 & S2 & S3 & S4
+    S1 <--> H
+    S2 <--> EP
+    S3 --> KB
+    S4 --> TB
+    S4 --> WF
+    memory --> LLM
+    LLM --> CLAUDE
+    LLM --> EMB
+    DEV --> PX & WV
+    PX -- wraps --> AG
+    WV -- wraps --> AG
+    AG -- "_chat" --> CLAUDE
+    PX -- OTEL spans --> PXS
+    WV -- traces + scores --> WB
+
+    classDef code fill:#e6f4f1,stroke:#0f766e,color:#15171c;
+    classDef agent fill:#fdf1e3,stroke:#b45309,color:#15171c;
+    classDef store fill:#eef1f5,stroke:#475569,color:#15171c;
+    classDef human fill:#e8eefc,stroke:#1d4ed8,color:#15171c;
 ```
+
+The five memory stages are separate agents, not one agent growing a layer at a
+time: each owns its own store, and stage 4 does not read stage 2's episodes or
+stage 3's facts. Every model and embedding call in `memory/` goes through
+`shared/llm.py`, so the provider is chosen in one place. In `observability/` the
+agent has no tracing code; each demo wraps it from outside and sends what it sees
+to its own backend.
 
 The memory stages follow the taxonomy in MongoDB's
 [Agent Memory](https://www.mongodb.com/resources/basics/artificial-intelligence/agent-memory)
 guide; [`memory/README.md`](memory/README.md) maps each stage to it.
+
+## Agent workflow
+
+What happens to one message in each memory stage, and which memory layer is
+read or written on the way:
+
+```mermaid
+flowchart TD
+    U(["Customer message to<br/>agent.respond(user_msg)"]):::human --> ST{"Which stage<br/>is running?"}
+
+    ST -- "0 stateless" --> C0["chat: this message only"]:::agent
+
+    ST -- "1 working" --> W1["append user turn, chat(history),<br/>append reply"]:::agent
+    H[("Working memory<br/>history, RAM")]:::store
+    W1 <-. "read + write" .-> H
+
+    ST -- "3 semantic" --> S1["_retrieve: embed query,<br/>cosine top k=3"]:::code
+    KB[("Semantic memory<br/>KNOWLEDGE index")]:::store
+    KB -. read .-> S1
+    S1 --> C3["chat: facts + question;<br/>prompt says answer only from facts"]:::agent
+
+    ST -- "2 episodic" --> E1["recent.append user turn"]:::code
+    EP[("Episodic memory<br/>episodes.json")]:::store
+    EP -. "read once by _load()" .-> E1
+    E1 --> C2["chat: summary if any<br/>+ recent turns"]:::agent
+    C2 --> E2{"len(recent) > 6<br/>SUMMARIZE_AFTER?"}
+    E2 -- yes --> E3["_maybe_summarize: chat folds<br/>older turns into summary"]:::agent
+    E2 -- no --> E4["_save()"]:::code
+    E3 --> E4
+    E4 -. write .-> EP
+
+    ST -- "4 procedural" --> P1["toolbox.discover(goal, k=2)"]:::code
+    TB[("Procedural memory<br/>Toolbox index")]:::store
+    TB -. read .-> P1
+    P1 --> P2["chat: JSON tool plan"]:::agent
+    P2 --> P3{"Plan step left?"}
+    P3 -- yes --> P4{"toolbox.call raises?<br/>e.g. unknown tool_id"}
+    P4 -- no --> P5["add_step SUCCESS"]:::code
+    P4 -- yes --> P6["add_step FAILURE"]:::code
+    P5 & P6 --> P3
+    P3 -- no --> P7["wf.store()"]:::code
+    WF[("Procedural memory<br/>workflows.json")]:::store
+    P7 -. append run .-> WF
+    P7 --> C4["chat: report to customer"]:::agent
+
+    classDef code fill:#e6f4f1,stroke:#0f766e,color:#15171c;
+    classDef agent fill:#fdf1e3,stroke:#b45309,color:#15171c;
+    classDef store fill:#eef1f5,stroke:#475569,color:#15171c;
+    classDef human fill:#e8eefc,stroke:#1d4ed8,color:#15171c;
+```
+
+Only stage 2 persists conversation across runs: it reads `episodes.json` once
+when the agent is created and rewrites it after every reply, summarising once
+more than six turns are held. Stages 3 and 4 use the same embed-and-rank search,
+over facts in one case and over tool descriptions in the other; stage 4 shows the
+planner only the top two of its three tools. There is no retry or loop limit: the
+plan is run once, step by step, a failing tool call is recorded as `FAILURE` and
+the run continues, and a plan that is not valid JSON raises. Whether to pause an
+order is left to the model's plan; no code checks the shipping date. The
+observability agent runs the same plan, act, answer shape (`run_agent`), with an
+unknown tool returned as an error result instead of raising.
 
 ## Decisions
 
