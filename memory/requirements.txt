@@ -1,0 +1,6 @@
+# Chat model: Anthropic API by default (ANTHROPIC_API_KEY), or Bedrock with LLM_PROVIDER=bedrock.
+anthropic>=2.20
+# Local embeddings (default EMBED_PROVIDER=local); downloads all-MiniLM-L6-v2 on first use.
+sentence-transformers>=6.3
+# Only needed for EMBED_PROVIDER=bedrock (Amazon Titan embeddings):
+# boto3

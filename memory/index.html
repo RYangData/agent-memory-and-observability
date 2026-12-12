@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Building Agent Memory, One Layer at a Time</title>
+<style>
+  :root {
+    --bg: #0f1117; --panel: #171a21; --panel2: #1e222b; --ink: #e6e8ee;
+    --muted: #9aa3b2; --line: #2a2f3a; --accent: #4f9cf9; --green: #46d28a;
+    --red: #ff6b6b; --amber: #ffc764; --code: #0b0d12;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.65 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  .wrap { display: grid; grid-template-columns: 250px 1fr; max-width: 1200px; margin: 0 auto; }
+  /* Sticky TOC */
+  nav {
+    position: sticky; top: 0; align-self: start; height: 100vh; overflow-y: auto;
+    padding: 28px 20px; border-right: 1px solid var(--line); background: var(--panel);
+  }
+  nav h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 0 0 14px; }
+  nav a { display: block; color: var(--muted); text-decoration: none; padding: 7px 10px; border-radius: 7px; font-size: 14px; }
+  nav a:hover { background: var(--panel2); color: var(--ink); }
+  nav a .n { display:inline-block; width:22px; height:22px; line-height:22px; text-align:center;
+             border-radius:50%; background:var(--panel2); margin-right:8px; font-size:12px; color:var(--accent); }
+  main { padding: 40px 48px 80px; min-width: 0; }
+  h1 { font-size: 30px; margin: 0 0 8px; }
+  .sub { color: var(--muted); margin: 0 0 28px; }
+  .pill { display:inline-block; background:var(--panel2); border:1px solid var(--line);
+          color:var(--muted); font-size:12px; padding:3px 10px; border-radius:999px; margin-right:6px; }
+  section { scroll-margin-top: 20px; margin: 0 0 40px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 24px 26px; }
+  .stage-h { display:flex; align-items:center; gap:12px; margin-bottom:6px; }
+  .badge { width:34px; height:34px; border-radius:9px; background:var(--panel2); color:var(--accent);
+           display:flex; align-items:center; justify-content:center; font-weight:700; }
+  .mtype { color: var(--accent); font-size: 13px; font-weight: 600; }
+  h3 { margin: 0; font-size: 21px; }
+  .fixed, .broken { padding: 10px 14px; border-radius: 9px; margin-top: 14px; font-size: 14.5px; }
+  .fixed { background: rgba(70,210,138,.08); border-left: 3px solid var(--green); }
+  .fixed b { color: var(--green); }
+  .broken { background: rgba(255,107,107,.07); border-left: 3px solid var(--red); }
+  .broken b { color: var(--red); }
+  pre { background: var(--code); border: 1px solid var(--line); border-radius: 10px; padding: 16px;
+        overflow-x: auto; font: 13px/1.55 "SF Mono", Menlo, Consolas, monospace; color: #cdd6e4; }
+  .run { color: var(--amber); }
+  table { width:100%; border-collapse: collapse; margin-top: 10px; font-size: 14px; }
+  th, td { text-align:left; padding:10px 12px; border-bottom:1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight:600; font-size:12px; text-transform:uppercase; letter-spacing:.05em; }
+  .arrow { text-align:center; color: var(--accent); font-size: 22px; margin: 6px 0; }
+  a.ext { color: var(--accent); }
+  .note { color: var(--muted); font-size: 14px; }
+  code.inl { background: var(--panel2); padding: 1px 6px; border-radius: 5px; font-size: 13px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <nav>
+    <h2>Stages</h2>
+    <a href="#intro">Overview</a>
+    <a href="#map"># Maps to MongoDB</a>
+    <a href="#s0"><span class="n">0</span>Stateless</a>
+    <a href="#s1"><span class="n">1</span>Working</a>
+    <a href="#s2"><span class="n">2</span>Episodic</a>
+    <a href="#s3"><span class="n">3</span>Semantic</a>
+    <a href="#s4"><span class="n">4</span>Procedural</a>
+    <a href="#run">Run it</a>
+  </nav>
+
+  <main>
+    <section id="intro">
+      <h1>Building Agent Memory, One Layer at a Time</h1>
+      <p class="sub">A runnable demo that adds one memory capability per stage — showing
+        what each unlocks and what it still can't do — based on MongoDB's
+        <a class="ext" href="https://www.mongodb.com/resources/basics/artificial-intelligence/agent-memory" target="_blank">Agent Memory</a> taxonomy.</p>
+      <span class="pill">Claude (Anthropic API or Bedrock)</span>
+      <span class="pill">Local or Titan embeddings</span>
+      <span class="pill">Python, no external services</span>
+      <p style="margin-top:18px">Every stage is a working script. Persistence uses JSON files
+        (standing in for MongoDB collections) and vector search uses sentence embeddings (local by default, or Titan) + cosine
+        similarity (standing in for Atlas Vector Search). Each stage ends by demonstrating the
+        limitation that motivates the next one.</p>
+    </section>
+
+    <section id="map">
+      <div class="card">
+        <h3># The progression at a glance</h3>
+        <table>
+          <tr><th>Stage</th><th>Memory type</th><th>New ability</th><th>Still can't…</th></tr>
+          <tr><td>0</td><td>none (stateless)</td><td>answer one self-contained question</td><td>remember the previous turn</td></tr>
+          <tr><td>1</td><td>Working (scratchpad)</td><td>within-session continuity</td><td>survive a restart</td></tr>
+          <tr><td>2</td><td>Episodic + summarization</td><td>continuity across sessions; bounded long chats</td><td>answer untold facts</td></tr>
+          <tr><td>3</td><td>Semantic (RAG)</td><td>grounded answers via vector search</td><td>run a multi-step task</td></tr>
+          <tr><td>4</td><td>Procedural (toolbox + workflows)</td><td>discover tools, execute a plan, record it</td><td>— full stack</td></tr>
+        </table>
+      </div>
+    </section>
+
+    <!-- STAGE 0 -->
+    <section id="s0">
+      <div class="card">
+        <div class="stage-h"><div class="badge">0</div><div>
+          <div class="mtype">No memory — the baseline problem</div><h3>Stateless agent</h3></div></div>
+        <p>“LLM applications are fundamentally stateless.” Each call is independent — the agent
+          sends only the current message.</p>
+<pre>def respond(self, user_msg):
+    # the entire conversation the model sees is this one message
+    return chat([{"role": "user", "content": user_msg}], system=SYSTEM)</pre>
+        <p class="note"><b>Example.</b> Turn 1: “I'm Dana, allergic to hazelnut.” Turn 2: “What
+          blends do you recommend?” → the agent asks <em>who are you?</em> and even suggests “nutty” notes.</p>
+        <div class="broken"><b>&gt;&gt;&gt; PROBLEM:</b> no continuity at all — turn 2 has forgotten turn 1.</div>
+      </div>
+    </section>
+    <div class="arrow">↓ add a scratchpad</div>
+
+    <!-- STAGE 1 -->
+    <section id="s1">
+      <div class="card">
+        <div class="stage-h"><div class="badge">1</div><div>
+          <div class="mtype">Short-term · Working memory</div><h3>The scratchpad</h3></div></div>
+        <p>Working memory is the chat history held in the context window for the session. We
+          accumulate every turn and replay the whole transcript on each call.</p>
+<pre>def respond(self, user_msg):
+    self.history.append({"role": "user", "content": user_msg})
+    reply = chat(self.history, system=SYSTEM)     # replay full transcript
+    self.history.append({"role": "assistant", "content": reply})
+    return reply</pre>
+        <p class="note"><b>Example.</b> Turn 2 now recommends dark roasts and explicitly avoids
+          hazelnut — it remembers Dana within the session.</p>
+        <div class="fixed"><b>&gt;&gt;&gt; FIXED:</b> within-conversation continuity.</div>
+        <div class="broken"><b>&gt;&gt;&gt; STILL BROKEN:</b> restart the script and Dana is gone — the
+          scratchpad lives only in RAM. And a very long chat overflows the context window.</div>
+      </div>
+    </section>
+    <div class="arrow">↓ persist + summarize</div>
+
+    <!-- STAGE 2 -->
+    <section id="s2">
+      <div class="card">
+        <div class="stage-h"><div class="badge">2</div><div>
+          <div class="mtype">Long-term · Episodic memory</div><h3>Persisted events + summarization</h3></div></div>
+        <p>Episodic memory records specific past interactions with metadata, persisted beyond the
+          session. When the transcript grows past a threshold, older turns are compressed into a
+          running summary (summarization memory) so context stays bounded.</p>
+<pre>self.recent.append({"role": "user", "content": msg,
+                    "ts": datetime.now(timezone.utc).isoformat()})  # the memory unit
+# ...later, when len(recent) > threshold:
+self.summary = chat([...compress old turns into durable facts...])
+STORE.write_text(json.dumps({"summary": self.summary, "recent": self.recent}))</pre>
+        <p class="note"><b>Example.</b> <span class="run">python agent.py</span> (Dana introduces
+          herself), then a separate process <span class="run">python agent.py --recall</span> →
+          the agent lists her name, allergy, roast and brew preference, loaded from <code class="inl">episodes.json</code>.</p>
+        <div class="fixed"><b>&gt;&gt;&gt; FIXED:</b> continuity across sessions; long chats stay bounded.</div>
+        <div class="broken"><b>&gt;&gt;&gt; STILL BROKEN:</b> ask “caffeine in Decaf Midnight?” — it only
+          knows what <em>happened</em>, not a body of <em>facts</em>.</div>
+      </div>
+    </section>
+    <div class="arrow">↓ add a knowledge base</div>
+
+    <!-- STAGE 3 -->
+    <section id="s3">
+      <div class="card">
+        <div class="stage-h"><div class="badge">3</div><div>
+          <div class="mtype">Long-term · Semantic memory</div><h3>Knowledge base / RAG (vector search)</h3></div></div>
+        <p>Semantic memory is organized world-knowledge, independent of any event — most commonly a
+          RAG store. We embed product facts once, then per query embed the question and rank facts
+          by cosine similarity (the same vector search Atlas provides).</p>
+<pre>self.index = [(fact, embed(fact)) for fact in KNOWLEDGE]   # the vector index
+
+def _retrieve(self, query):
+    q = embed(query)
+    ranked = sorted(self.index, key=lambda kv: cosine(q, kv[1]), reverse=True)
+    return [fact for fact, _ in ranked[:self.k]]              # top-k facts</pre>
+        <p class="note"><b>Example.</b> “How much caffeine in Decaf Midnight?” → retrieves the exact
+          fact (3&nbsp;mg). “Hazelnut allergy — safe?” → it <em>refuses to guess</em> and surfaces the
+          tree-nut cross-contamination warning instead.</p>
+        <div class="fixed"><b>&gt;&gt;&gt; FIXED:</b> grounded factual answers it was never told in chat.</div>
+        <div class="broken"><b>&gt;&gt;&gt; STILL BROKEN:</b> “check order #1234 and pause it if it ships this
+          week” — it can describe steps but can't discover or execute tools.</div>
+      </div>
+    </section>
+    <div class="arrow">↓ add tools + workflows</div>
+
+    <!-- STAGE 4 -->
+    <section id="s4">
+      <div class="card">
+        <div class="stage-h"><div class="badge">4</div><div>
+          <div class="mtype">Long-term · Procedural memory</div><h3>Toolbox + recorded workflows</h3></div></div>
+        <p>Procedural memory is learned skills. Tools are <b>registered</b> with an embedding built
+          from name + docstring + signature, then <b>discovered</b> by semantic search at run time.
+          Each executed step is recorded as a memory unit and the whole run is stored for reuse —
+          following MongoDB's <code class="inl">register_tool</code> and <code class="inl">workflow.add_step</code> patterns.</p>
+<pre>def register(self, func):
+    emb = embed(f"{func.__name__} {func.__doc__} {inspect.signature(func)}")
+    self._index.append((func.__name__, func.__doc__, emb))     # toolbox memory
+
+# at run time: discover by meaning, plan, execute, then record each step
+wf.add_step(tool_id, args, result, error)   # workflow memory unit
+wf.store()                                   # persisted for future reuse</pre>
+        <p class="note"><b>Example.</b> Goal: “Check order #1234 and pause it if it ships within a
+          week.” → discovers <code class="inl">get_order_status</code> + <code class="inl">pause_order</code>
+          by meaning, sees ships_in_days=3 &lt; 7, pauses it, and writes the 2-step run to
+          <code class="inl">workflows.json</code>.</p>
+        <div class="fixed"><b>&gt;&gt;&gt; FIXED:</b> multi-step task — tool discovery, execution, and a recorded workflow.</div>
+        <div class="fixed" style="border-color:var(--accent);background:rgba(79,156,249,.08)">
+          <b style="color:var(--accent)">&gt;&gt;&gt; FULL STACK:</b> working + episodic + semantic + procedural
+          memory together turn a stateless LLM into a reliable, persistent agent.</div>
+      </div>
+    </section>
+
+    <section id="run">
+      <div class="card">
+        <h3>Run it yourself</h3>
+<pre># 1. install, and give it a model key
+pip install -r requirements.txt
+export ANTHROPIC_API_KEY=...        # or LLM_PROVIDER=bedrock + AWS credentials
+
+# 2. all five stages in order
+cd memory
+./run_all.sh
+
+# or one stage
+python3 stage3_semantic/agent.py</pre>
+        <p class="note">Plumbing lives in <code class="inl">shared/llm.py</code>
+          (<code class="inl">chat()</code>, <code class="inl">embed()</code>, <code class="inl">cosine()</code>);
+          each stage file holds only the memory idea it introduces. Full notes in
+          <code class="inl">README.md</code>.</p>
+      </div>
+    </section>
+  </main>
+</div>
+</body>
+</html>

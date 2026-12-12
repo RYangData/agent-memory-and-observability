@@ -1,0 +1,12 @@
+# Chat model: Anthropic API by default (ANTHROPIC_API_KEY), or Bedrock with LLM_PROVIDER=bedrock.
+anthropic>=1,<3   # arize-phoenix 23 requires anthropic<2
+
+# W&B Weave: cloud tracing + evals (needs a free W&B account and WANDB_API_KEY)
+weave>=0.54
+
+# Arize Phoenix: local tracing UI + OpenInference auto-instrumentation of the Anthropic SDK
+arize-phoenix>=23.0
+arize-phoenix-otel
+openinference-instrumentation-anthropic>=3.4
+opentelemetry-sdk
+opentelemetry-exporter-otlp
